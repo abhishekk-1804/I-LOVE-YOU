@@ -1,0 +1,732 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>I LOVE YOU · ABHI</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #000; color: #eee8f2;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  canvas {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    display: block; cursor: grab;
+  }
+  canvas:active { cursor: grabbing; }
+  #hud {
+    position: fixed; left: 28px; bottom: 26px; z-index: 10;
+    pointer-events: none; line-height: 1.35;
+  }
+  #hud .brand {
+    font-size: 16px; font-weight: 700; letter-spacing: 0.04em;
+    display: flex; align-items: center; gap: 8px; color: #eee8f2;
+  }
+  #hud .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #ff7ab6; box-shadow: 0 0 10px #ff7ab6;
+    display: inline-block;
+  }
+  #hud .sub {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px; color: #766c80; margin-top: 2px;
+  }
+  #loader {
+    position: fixed; inset: 0; display: grid; place-items: center;
+    background: #000; z-index: 20; transition: opacity 0.5s ease;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 13px; color: #9c8aa8; letter-spacing: 0.08em;
+  }
+  #loader.hide { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud">
+  <div class="brand"><span class="dot"></span>ABHI · 2026</div>
+  <div class="sub">114 languages</div>
+</div>
+<div id="loader">loading 114 languages…</div>
+
+<script>
+(() => {
+  const N_SPRITES = 114;
+  const TURN_SEC = 5.5;
+  const WALL = 0.085;
+  const DOME = 0.25;
+  const canvas = document.getElementById("gl");
+  const loader = document.getElementById("loader");
+  const gl = canvas.getContext("webgl", { alpha: false, antialias: true, preserveDrawingBuffer: false });
+  if (!gl) { loader.textContent = "WebGL is not supported on this browser."; return; }
+
+  const M = 220;
+  const poly = [];
+  for (let k = 0; k < M; k++) {
+    const t = (k / M) * Math.PI * 2;
+    const rx = 16 * Math.pow(Math.sin(t), 3);
+    const ry = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+    poly.push([rx / 18.8, (ry + 2.55) / 18.8]);
+  }
+
+  function pointInPoly(px, py) {
+    let inside = false;
+    for (let i = 0, j = M - 1; i < M; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1];
+      const xj = poly[j][0], yj = poly[j][1];
+      if (((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi)) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function distToPoly(px, py) {
+    let best = 1e9;
+    for (let i = 0; i < M; i++) {
+      const a = poly[i], b = poly[(i + 1) % M];
+      const vx = b[0] - a[0], vy = b[1] - a[1];
+      const l2 = vx * vx + vy * vy;
+      let t = l2 > 0 ? ((px - a[0]) * vx + (py - a[1]) * vy) / l2 : 0;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const dx = px - (a[0] + t * vx), dy = py - (a[1] + t * vy);
+      const d = dx * dx + dy * dy;
+      if (d < best) best = d;
+    }
+    return Math.sqrt(best);
+  }
+
+  function loadSprite(i) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const w = img.naturalWidth, h = img.naturalHeight;
+        const c = document.createElement("canvas");
+        c.width = w; c.height = h;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(0, 0, w, h).data;
+        let hasAlpha = false;
+        for (let p = 3; p < data.length; p += 4) {
+          if (data[p] < 245) { hasAlpha = true; break; }
+        }
+        let x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const o = (y * w + x) * 4;
+            const v = hasAlpha ? data[o + 3] : Math.max(data[o], data[o + 1], data[o + 2]);
+            if (v > 14) {
+              if (x < x0) x0 = x; if (x > x1) x1 = x;
+              if (y < y0) y0 = y; if (y > y1) y1 = y;
+            }
+          }
+        }
+        if (x1 < x0) return resolve(null);
+        const tw = x1 - x0 + 1, th = y1 - y0 + 1;
+        const out = document.createElement("canvas");
+        out.width = tw; out.height = th;
+        const octx = out.getContext("2d");
+        const od = octx.createImageData(tw, th);
+        for (let y = 0; y < th; y++) {
+          for (let x = 0; x < tw; x++) {
+            const s = ((y + y0) * w + (x + x0)) * 4;
+            const d = (y * tw + x) * 4;
+            const v = hasAlpha ? data[s + 3] : Math.max(data[s], data[s + 1], data[s + 2]);
+            od.data[d] = 255; od.data[d + 1] = 255; od.data[d + 2] = 255; od.data[d + 3] = v;
+          }
+        }
+        octx.putImageData(od, 0, 0);
+        resolve(out);
+      };
+      img.onerror = () => resolve(null);
+      img.src = `sprites/${String(i).padStart(2, "0")}.png`;
+    });
+  }
+
+  function mulberry32(seed) {
+    return () => {
+      let t = (seed += 0x6D2B79F5);
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function buildFaceTexture(sprites, seed) {
+    const S = 1024;
+    const c = document.createElement("canvas");
+    c.width = S; c.height = S;
+    const ctx = c.getContext("2d");
+    const rng = mulberry32(seed);
+    const order = sprites.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    let cursor = 0;
+    const TEXT_PX = 18;
+    const PITCH = 23;
+    const GAP = 9;
+
+    const insidePx = (px, py) => {
+      const hx = (px / S) * 2 - 1;
+      const hy = 1 - (py / S) * 2;
+      return pointInPoly(hx, hy);
+    };
+
+    for (let cy = 78; cy <= S - 78; cy += PITCH) {
+      const spans = [];
+      let inSpan = false, xl = 0;
+      for (let cx = 20; cx < S - 20; cx += 2) {
+        const ok = insidePx(cx, cy - TEXT_PX * 0.48) && insidePx(cx, cy + TEXT_PX * 0.48) &&
+                   insidePx(cx - 4, cy) && insidePx(cx + 4, cy);
+        if (ok && !inSpan) { xl = cx; inSpan = true; }
+        else if (!ok && inSpan) {
+          if (cx - xl >= 34) spans.push([xl, cx]);
+          inSpan = false;
+        }
+      }
+      if (inSpan && (S - 20) - xl >= 34) spans.push([xl, S - 20]);
+
+      for (const [sx0, sx1] of spans) {
+        const span = sx1 - sx0;
+        const picks = [];
+        let used = 0, tries = 0;
+        while (tries < sprites.length) {
+          const sp = sprites[order[cursor % order.length]];
+          cursor++; tries++;
+          const w = Math.max(12, Math.round(sp.width * (TEXT_PX / sp.height)));
+          const need = picks.length ? used + GAP + w : w;
+          if (need <= span) {
+            picks.push([sp, w]);
+            used = need;
+            tries = 0;
+          } else if (picks.length > 0 && span - used < 28) {
+            break;
+          }
+        }
+        if (!picks.length) continue;
+        const sumW = picks.reduce((a, b) => a + b[1], 0);
+        const gap = picks.length > 1 ? (span - sumW) / (picks.length - 1) : 0;
+        let x = picks.length > 1 ? sx0 : sx0 + (span - sumW) * 0.5;
+        for (const [sp, w] of picks) {
+          ctx.drawImage(sp, x, cy - TEXT_PX * 0.5, w, TEXT_PX);
+          x += w + gap;
+        }
+      }
+    }
+    return c;
+  }
+
+  function buildSideTexture(sprites) {
+    const W = 256, H = 1024;
+    const c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const ctx = c.getContext("2d");
+    const shortList = sprites.filter(sp => (sp.width / sp.height) < 6.8);
+    const pool = shortList.length ? shortList : sprites;
+    const rng = mulberry32(404);
+    const TEXT_PX = 18;
+    const PITCH = 23;
+    for (let cy = 78; cy <= H - 78; cy += PITCH) {
+      const sp = pool[Math.floor(rng() * pool.length)];
+      const maxW = W - 28;
+      let w = Math.round(sp.width * (TEXT_PX / sp.height));
+      let h = TEXT_PX;
+      if (w > maxW) { h = Math.max(10, Math.round(h * (maxW / w))); w = maxW; }
+      ctx.drawImage(sp, (W - w) * 0.5, cy - h * 0.5, w, h);
+    }
+    return c;
+  }
+
+  function buildGeometry() {
+    const G = 128;
+    const R = 0.92;
+    const step = (2 * R) / (G - 1);
+    const inside = new Uint8Array(G * G);
+    const dist = new Float32Array(G * G);
+    let maxDist = 0.001;
+
+    for (let j = 0; j < G; j++) {
+      const y = -R + j * step;
+      for (let i = 0; i < G; i++) {
+        const x = -R + i * step;
+        const idx = j * G + i;
+        if (pointInPoly(x, y)) {
+          inside[idx] = 1;
+          const d = distToPoly(x, y);
+          dist[idx] = d;
+          if (d > maxDist) maxDist = d;
+        }
+      }
+    }
+
+    let zGrid = new Float32Array(G * G);
+    for (let k = 0; k < G * G; k++) {
+      if (!inside[k]) { zGrid[k] = WALL; continue; }
+      const d = dist[k];
+      const rad = 1.0 - Math.min(1.0, d / maxDist);
+      const lip = 0.028 * Math.exp(-Math.pow((d - 0.055) / 0.024, 2))
+                - 0.016 * Math.exp(-Math.pow((d - 0.125) / 0.036, 2));
+      zGrid[k] = WALL + DOME * Math.sqrt(Math.max(0.0, 1.0 - rad * rad)) + lip;
+    }
+
+    for (let pass = 0; pass < 2; pass++) {
+      const next = new Float32Array(zGrid);
+      for (let j = 1; j < G - 1; j++) {
+        for (let i = 1; i < G - 1; i++) {
+          const idx = j * G + i;
+          if (!inside[idx]) continue;
+          let sum = 0;
+          for (let dy = -1; dy <= 1; dy++)
+            for (let dx = -1; dx <= 1; dx++)
+              sum += zGrid[(j + dy) * G + (i + dx)];
+          next[idx] = sum / 9;
+        }
+      }
+      zGrid = next;
+    }
+
+    function makeFace(sign) {
+      const verts = [];
+      const indices = [];
+      const map = new Int32Array(G * G).fill(-1);
+      let vc = 0;
+      for (let j = 1; j < G - 1; j++) {
+        const y = -R + j * step;
+        for (let i = 1; i < G - 1; i++) {
+          const idx = j * G + i;
+          if (!inside[idx]) continue;
+          const x = -R + i * step;
+          const z = zGrid[idx] * sign;
+          const dzdx = (zGrid[idx + 1] - zGrid[idx - 1]) / (2 * step);
+          const dzdy = (zGrid[idx + G] - zGrid[idx - G]) / (2 * step);
+          let nx = -dzdx, ny = -dzdy, nz = sign;
+          const len = Math.hypot(nx, ny, nz) || 1;
+          nx /= len; ny /= len; nz /= len;
+          const u = sign > 0 ? x * 0.5 + 0.5 : 0.5 - x * 0.5;
+          const v = 0.5 - y * 0.5;
+          map[idx] = vc++;
+          verts.push(x, y, z, nx, ny, nz, u, v, 0.0);
+        }
+      }
+      for (let j = 1; j < G - 2; j++) {
+        for (let i = 1; i < G - 2; i++) {
+          const a = map[j * G + i], b = map[j * G + i + 1];
+          const c = map[(j + 1) * G + i + 1], d = map[(j + 1) * G + i];
+          if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+            if (sign > 0) indices.push(a, b, c, a, c, d);
+            else indices.push(a, c, b, a, d, c);
+          }
+        }
+      }
+      return { verts: new Float32Array(verts), indices: new Uint16Array(indices) };
+    }
+
+    const sVerts = [], sIdx = [];
+    for (let k = 0; k <= M; k++) {
+      const p0 = poly[(k - 1 + M) % M], p1 = poly[k % M], p2 = poly[(k + 1) % M];
+      const dx = p2[0] - p0[0], dy = p2[1] - p0[1];
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len;
+      const v = 0.5 - p1[1] * 0.5;
+      sVerts.push(p1[0], p1[1],  WALL, nx, ny, 0, 0.0, v, 1.0);
+      sVerts.push(p1[0], p1[1], -WALL, nx, ny, 0, 1.0, v, 1.0);
+      if (k < M) {
+        const b = k * 2;
+        sIdx.push(b, b + 2, b + 3, b, b + 3, b + 1);
+      }
+    }
+    return {
+      front: makeFace(1),
+      back: makeFace(-1),
+      side: { verts: new Float32Array(sVerts), indices: new Uint16Array(sIdx) }
+    };
+  }
+
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  }
+  function link(vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    return p;
+  }
+
+  const heartProg = link(`
+    attribute vec3 aPos;
+    attribute vec3 aNorm;
+    attribute vec2 aUv;
+    attribute float aSide;
+    uniform float uRotY;
+    uniform float uRotX;
+    uniform float uBeat;
+    uniform vec2 uScale;
+    varying vec3 vNorm;
+    varying vec2 vUv;
+    varying float vSide;
+    void main() {
+      vec3 p = aPos * (1.0 + 0.018 * uBeat);
+      float cy = cos(uRotY), sy = sin(uRotY);
+      vec3 p1 = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+      vec3 n1 = vec3(aNorm.x * cy + aNorm.z * sy, aNorm.y, -aNorm.x * sy + aNorm.z * cy);
+      float cx = cos(uRotX), sx = sin(uRotX);
+      vec3 p2 = vec3(p1.x, p1.y * cx - p1.z * sx, p1.y * sx + p1.z * cx);
+      vec3 n2 = vec3(n1.x, n1.y * cx - n1.z * sx, n1.y * sx + n1.z * cx);
+      vNorm = normalize(n2);
+      vUv = aUv;
+      vSide = aSide;
+      float d = 3.15 - p2.z;
+      gl_Position = vec4(p2.x * uScale.x * 2.55, p2.y * uScale.y * 2.55, -p2.z * 0.2, d);
+    }
+  `, `
+    precision highp float;
+    uniform sampler2D uTex;
+    uniform float uDim;
+    uniform float uIntro;
+    varying vec3 vNorm;
+    varying vec2 vUv;
+    varying float vSide;
+
+    float sm(float x) {
+      float c = clamp(x, 0.0, 1.0);
+      return c * c * (3.0 - 2.0 * c);
+    }
+    void main() {
+      float a = texture2D(uTex, vUv).a;
+      if (a < 0.02) discard;
+      float h = fract(sin(floor(vUv.y * 42.0) * 12.9898 + floor(vUv.x * 14.0) * 78.233) * 43758.5453);
+      float trig = vUv.y * 0.65 + h * 0.35;
+      float rev = smoothstep(trig - 0.08, trig + 0.08, uIntro);
+      a *= rev;
+      if (a < 0.02) discard;
+
+      vec3 N = normalize(vNorm);
+      float az = abs(N.z);
+      float ry = mix(2.0 * az * N.y, 0.25, vSide);
+      float rx = 2.0 * az * N.x;
+
+      vec3 SKY = vec3(255.0, 240.0, 248.0) / 255.0;
+      vec3 BAND = vec3(128.0, 62.0, 114.0) / 255.0;
+      vec3 FLOOR = vec3(252.0, 152.0, 206.0) / 255.0;
+
+      float sky = sm((ry - 0.12) / 0.30);
+      float flr = sm((-ry - 0.05) / 0.40);
+      vec3 col = BAND * (1.0 - sky - flr) + SKY * sky + FLOOR * flr;
+      float streak = exp(-pow((rx + 0.35) / 0.08, 2.0)) * sm((ry + 0.1) / 0.30);
+      col += vec3(streak * 0.5);
+      float rim = clamp(1.0 - az, 0.0, 1.0);
+      col += vec3(0.32, 0.16, 0.26) * (rim * rim);
+      col *= uDim;
+      gl_FragColor = vec4(col, a);
+    }
+  `);
+
+  const quadVS = `
+    attribute vec2 aP;
+    varying vec2 vUv;
+    void main() { vUv = aP * 0.5 + 0.5; gl_Position = vec4(aP, 0.0, 1.0); }
+  `;
+
+  const blurProg = link(quadVS, `
+    precision highp float;
+    uniform sampler2D uTex;
+    uniform vec2 uDir;
+    varying vec2 vUv;
+    void main() {
+      vec4 sum = texture2D(uTex, vUv) * 0.227027;
+      sum += texture2D(uTex, vUv + uDir * 1.384615) * 0.316216;
+      sum += texture2D(uTex, vUv - uDir * 1.384615) * 0.316216;
+      sum += texture2D(uTex, vUv + uDir * 3.230769) * 0.070270;
+      sum += texture2D(uTex, vUv - uDir * 3.230769) * 0.070270;
+      gl_FragColor = sum;
+    }
+  `);
+
+  const compProg = link(quadVS, `
+    precision highp float;
+    uniform sampler2D uScene;
+    uniform sampler2D uBloom;
+    uniform float uTime;
+    uniform float uBeat;
+    uniform float uAspect;
+    varying vec2 vUv;
+
+    float hash(float n) { return fract(sin(n) * 43758.5453123); }
+
+    void main() {
+      vec2 p = vUv - vec2(0.5, 0.52);
+      p.x *= uAspect;
+      float halo = exp(-dot(p, p) * 5.2) * (1.0 + 0.38 * uBeat);
+      vec3 bg = vec3(0.085, 0.022, 0.056) * halo;
+
+      for (int i = 0; i < 32; i++) {
+        float fi = float(i) + 1.0;
+        float px = fract(hash(fi * 17.3) + (hash(fi * 31.7) - 0.5) * 0.012 * uTime);
+        float py = fract(hash(fi * 53.1) + (0.004 + hash(fi * 19.9) * 0.012) * uTime);
+        vec2 d = (vUv - vec2(px, py)) * vec2(uAspect, 1.0);
+        float tw = 0.25 + 0.75 * (0.5 + 0.5 * sin(uTime * 1.5 + fi * 2.3));
+        float glow = exp(-dot(d, d) * (2400.0 + hash(fi * 7.1) * 3200.0)) * 0.16 * tw;
+        vec3 pc = mod(fi, 3.0) < 1.0 ? vec3(1.0, 0.88, 0.94)
+                : mod(fi, 3.0) < 2.0 ? vec3(1.0, 0.63, 0.82)
+                : vec3(1.0, 0.91, 0.77);
+        bg += pc * glow;
+      }
+
+      vec3 sc = texture2D(uScene, vUv).rgb;
+      vec3 bl = texture2D(uBloom, vUv).rgb;
+      vec3 col = bg + sc + bl * (0.95 + 0.35 * uBeat);
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    }
+  `);
+
+  function makeMeshBuffers(m) {
+    const vb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+    gl.bufferData(gl.ARRAY_BUFFER, m.verts, gl.STATIC_DRAW);
+    const ib = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.indices, gl.STATIC_DRAW);
+    return { vb, ib, count: m.indices.length };
+  }
+
+  function makeTexFromCanvas(c) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    return tex;
+  }
+
+  function makeFBO(w, h) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { fb, tex, w, h };
+  }
+
+  const quadBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+
+  const BSIZE = 256;
+  const bloomA = makeFBO(BSIZE, BSIZE);
+  const bloomB = makeFBO(BSIZE, BSIZE);
+  let sceneFBO = null;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(2, Math.floor(window.innerWidth * dpr));
+    const h = Math.max(2, Math.floor(window.innerHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h || !sceneFBO) {
+      canvas.width = w; canvas.height = h;
+      if (sceneFBO) { gl.deleteFramebuffer(sceneFBO.fb); gl.deleteTexture(sceneFBO.tex); }
+      sceneFBO = makeFBO(w, h);
+    }
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  let rotY = 0, rotX = 0, paused = false;
+  let dragging = false, lastX = 0, lastY = 0;
+  canvas.addEventListener("pointerdown", (e) => {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    rotY += (e.clientX - lastX) * 0.008;
+    rotX = Math.max(-0.45, Math.min(0.45, rotX + (e.clientY - lastY) * 0.005));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  canvas.addEventListener("pointerup", () => { dragging = false; });
+  canvas.addEventListener("pointercancel", () => { dragging = false; });
+  canvas.addEventListener("dblclick", () => { paused = !paused; });
+  window.addEventListener("keydown", (e) => { if (e.code === "Space") paused = !paused; });
+
+  function heartbeat(t) {
+    const p = (t % 1.3) / 1.3;
+    const lub = Math.exp(-Math.pow((p - 0.12) / 0.045, 2));
+    const dub = 0.60 * Math.exp(-Math.pow((p - 0.27) / 0.055, 2));
+    return lub + dub;
+  }
+
+  Promise.all(Array.from({ length: N_SPRITES }, (_, i) => loadSprite(i))).then((raw) => {
+    const sprites = raw.filter(Boolean);
+    if (!sprites.length) {
+      loader.textContent = "Could not load sprites/00.png – make sure sprites/ is deployed.";
+      return;
+    }
+
+    const frontTex = makeTexFromCanvas(buildFaceTexture(sprites, 1804));
+    const backTex = makeTexFromCanvas(buildFaceTexture(sprites, 2026));
+    const sideTex = makeTexFromCanvas(buildSideTexture(sprites));
+    const geom = buildGeometry();
+    const parts = [
+      { buf: makeMeshBuffers(geom.front), tex: frontTex },
+      { buf: makeMeshBuffers(geom.back), tex: backTex },
+      { buf: makeMeshBuffers(geom.side), tex: sideTex },
+    ];
+
+    const hLoc = {
+      aPos: gl.getAttribLocation(heartProg, "aPos"),
+      aNorm: gl.getAttribLocation(heartProg, "aNorm"),
+      aUv: gl.getAttribLocation(heartProg, "aUv"),
+      aSide: gl.getAttribLocation(heartProg, "aSide"),
+      uRotY: gl.getUniformLocation(heartProg, "uRotY"),
+      uRotX: gl.getUniformLocation(heartProg, "uRotX"),
+      uBeat: gl.getUniformLocation(heartProg, "uBeat"),
+      uScale: gl.getUniformLocation(heartProg, "uScale"),
+      uTex: gl.getUniformLocation(heartProg, "uTex"),
+      uDim: gl.getUniformLocation(heartProg, "uDim"),
+      uIntro: gl.getUniformLocation(heartProg, "uIntro"),
+    };
+    const bLoc = {
+      aP: gl.getAttribLocation(blurProg, "aP"),
+      uTex: gl.getUniformLocation(blurProg, "uTex"),
+      uDir: gl.getUniformLocation(blurProg, "uDir"),
+    };
+    const cLoc = {
+      aP: gl.getAttribLocation(compProg, "aP"),
+      uScene: gl.getUniformLocation(compProg, "uScene"),
+      uBloom: gl.getUniformLocation(compProg, "uBloom"),
+      uTime: gl.getUniformLocation(compProg, "uTime"),
+      uBeat: gl.getUniformLocation(compProg, "uBeat"),
+      uAspect: gl.getUniformLocation(compProg, "uAspect"),
+    };
+
+    loader.classList.add("hide");
+    let prev = performance.now(), elapsed = 0;
+
+    function drawParts(dim) {
+      gl.uniform1f(hLoc.uDim, dim);
+      for (const p of parts) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, p.buf.vb);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, p.buf.ib);
+        gl.enableVertexAttribArray(hLoc.aPos);
+        gl.enableVertexAttribArray(hLoc.aNorm);
+        gl.enableVertexAttribArray(hLoc.aUv);
+        gl.enableVertexAttribArray(hLoc.aSide);
+        gl.vertexAttribPointer(hLoc.aPos, 3, gl.FLOAT, false, 36, 0);
+        gl.vertexAttribPointer(hLoc.aNorm, 3, gl.FLOAT, false, 36, 12);
+        gl.vertexAttribPointer(hLoc.aUv, 2, gl.FLOAT, false, 36, 24);
+        gl.vertexAttribPointer(hLoc.aSide, 1, gl.FLOAT, false, 36, 32);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, p.tex);
+        gl.uniform1i(hLoc.uTex, 0);
+        gl.drawElements(gl.TRIANGLES, p.buf.count, gl.UNSIGNED_SHORT, 0);
+      }
+    }
+
+    function frame(now) {
+      const dt = Math.min((now - prev) / 1000, 0.05);
+      prev = now;
+      elapsed += dt;
+      if (!paused && !dragging) {
+        rotY += (Math.PI * 2 * dt) / TURN_SEC;
+        rotX *= Math.pow(0.08, dt);
+      }
+      const beat = heartbeat(elapsed);
+      const intro = Math.min(1.2, elapsed / 2.2);
+      const aspect = canvas.width / canvas.height;
+      const sx = aspect > 1 ? 1 / aspect : 0.92;
+      const sy = aspect > 1 ? 0.96 : aspect * 0.92;
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFBO.fb);
+      gl.viewport(0, 0, sceneFBO.w, sceneFBO.h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.disable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.CULL_FACE);
+
+      gl.useProgram(heartProg);
+      gl.uniform1f(hLoc.uRotY, rotY);
+      gl.uniform1f(hLoc.uRotX, rotX);
+      gl.uniform1f(hLoc.uBeat, beat);
+      gl.uniform2f(hLoc.uScale, sx, sy);
+      gl.uniform1f(hLoc.uIntro, intro);
+
+      gl.cullFace(gl.FRONT);
+      drawParts(0.48);
+      gl.cullFace(gl.BACK);
+      drawParts(1.0);
+
+      gl.disable(gl.CULL_FACE);
+      gl.disable(gl.BLEND);
+      gl.useProgram(blurProg);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+      gl.enableVertexAttribArray(bLoc.aP);
+      gl.vertexAttribPointer(bLoc.aP, 2, gl.FLOAT, false, 0, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(bLoc.uTex, 0);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bloomA.fb);
+      gl.viewport(0, 0, BSIZE, BSIZE);
+      gl.bindTexture(gl.TEXTURE_2D, sceneFBO.tex);
+      gl.uniform2f(bLoc.uDir, 1.8 / BSIZE, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bloomB.fb);
+      gl.bindTexture(gl.TEXTURE_2D, bloomA.tex);
+      gl.uniform2f(bLoc.uDir, 0, 1.8 / BSIZE);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bloomA.fb);
+      gl.bindTexture(gl.TEXTURE_2D, bloomB.tex);
+      gl.uniform2f(bLoc.uDir, 3.6 / BSIZE, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bloomB.fb);
+      gl.bindTexture(gl.TEXTURE_2D, bloomA.tex);
+      gl.uniform2f(bLoc.uDir, 0, 3.6 / BSIZE);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.useProgram(compProg);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+      gl.enableVertexAttribArray(cLoc.aP);
+      gl.vertexAttribPointer(cLoc.aP, 2, gl.FLOAT, false, 0, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sceneFBO.tex);
+      gl.uniform1i(cLoc.uScene, 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, bloomB.tex);
+      gl.uniform1i(cLoc.uBloom, 1);
+      gl.uniform1f(cLoc.uTime, elapsed);
+      gl.uniform1f(cLoc.uBeat, beat);
+      gl.uniform1f(cLoc.uAspect, aspect);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  });
+})();
+</script>
+</body>
+</html>
