@@ -1,9 +1,9 @@
-# I LOVE YOU
-# JIN2 · @jin_22ee · 2026    Free to use for personal projects, see LICENSE.txt.
+﻿# I LOVE YOU
+# JIN2 Â· @jin_22ee Â· 2026    Free to use for personal projects, see LICENSE.txt.
 #
 # run:   pip install -r requirements.txt
 #        python i_love_you.py
-# keys:  Space pause · R restart · S screenshot · Esc quit
+# keys:  Space pause Â· R restart Â· S screenshot Â· Esc quit
 
 import json
 import sys
@@ -568,3 +568,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
