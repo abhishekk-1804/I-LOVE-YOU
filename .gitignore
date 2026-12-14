@@ -1,0 +1,10 @@
+﻿venv/
+__pycache__/
+*.pyc
+abhi_heart_cache_*.zip
+/abhi_heart_*.png
+/i_love_you_*.png
+*.mp4
+build_100.py
+build_fast.py
+make_abhi.py
