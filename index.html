@@ -34,10 +34,6 @@
     font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
     font-size: 12px; color: #766c80; margin-top: 2px;
   }
-  #hud .url {
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-    font-size: 11px; color: #5e5468; margin-top: 3px; letter-spacing: 0.02em;
-  }
   #loader {
     position: fixed; inset: 0; display: grid; place-items: center;
     background: #000; z-index: 20; transition: opacity 0.5s ease;
@@ -52,7 +48,6 @@
 <div id="hud">
   <div class="brand"><span class="dot"></span>ABHI · 2026</div>
   <div class="sub">114 languages</div>
-  <div class="url">abhishekk-1804.github.io/I-LOVE-YOU</div>
 </div>
 <div id="loader">loading 114 languages…</div>
 
@@ -67,13 +62,13 @@
   const gl = canvas.getContext("webgl", { alpha: false, antialias: true, preserveDrawingBuffer: false });
   if (!gl) { loader.textContent = "WebGL is not supported on this browser."; return; }
 
-  const M = 220;
+  const M = 240;
   const poly = [];
   for (let k = 0; k < M; k++) {
     const t = (k / M) * Math.PI * 2;
     const rx = 16 * Math.pow(Math.sin(t), 3);
     const ry = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
-    poly.push([rx / 18.8, (ry + 2.55) / 18.8]);
+    poly.push([rx / 18.4, (ry + 2.55) / 18.4]);
   }
 
   function pointInPoly(px, py) {
@@ -123,7 +118,7 @@
           for (let x = 0; x < w; x++) {
             const o = (y * w + x) * 4;
             const v = hasAlpha ? data[o + 3] : Math.max(data[o], data[o + 1], data[o + 2]);
-            if (v > 14) {
+            if (v > 10) {
               if (x < x0) x0 = x; if (x > x1) x1 = x;
               if (y < y0) y0 = y; if (y > y1) y1 = y;
             }
@@ -160,6 +155,7 @@
     };
   }
 
+  // Dense packing matching the rich filled heart look
   function buildFaceTexture(sprites, seed) {
     const S = 1024;
     const c = document.createElement("canvas");
@@ -172,9 +168,9 @@
       [order[i], order[j]] = [order[j], order[i]];
     }
     let cursor = 0;
-    const TEXT_PX = 18;
-    const PITCH = 23;
-    const GAP = 9;
+    const TEXT_PX = 15;
+    const PITCH = 16;
+    const GAP = 4;
 
     const insidePx = (px, py) => {
       const hx = (px / S) * 2 - 1;
@@ -182,19 +178,18 @@
       return pointInPoly(hx, hy);
     };
 
-    for (let cy = 78; cy <= S - 78; cy += PITCH) {
+    for (let cy = 62; cy <= S - 62; cy += PITCH) {
       const spans = [];
       let inSpan = false, xl = 0;
-      for (let cx = 20; cx < S - 20; cx += 2) {
-        const ok = insidePx(cx, cy - TEXT_PX * 0.48) && insidePx(cx, cy + TEXT_PX * 0.48) &&
-                   insidePx(cx - 4, cy) && insidePx(cx + 4, cy);
+      for (let cx = 14; cx < S - 14; cx += 2) {
+        const ok = insidePx(cx, cy - TEXT_PX * 0.42) && insidePx(cx, cy + TEXT_PX * 0.42);
         if (ok && !inSpan) { xl = cx; inSpan = true; }
         else if (!ok && inSpan) {
-          if (cx - xl >= 34) spans.push([xl, cx]);
+          if (cx - xl >= 18) spans.push([xl, cx]);
           inSpan = false;
         }
       }
-      if (inSpan && (S - 20) - xl >= 34) spans.push([xl, S - 20]);
+      if (inSpan && (S - 14) - xl >= 18) spans.push([xl, S - 14]);
 
       for (const [sx0, sx1] of spans) {
         const span = sx1 - sx0;
@@ -203,19 +198,19 @@
         while (tries < sprites.length) {
           const sp = sprites[order[cursor % order.length]];
           cursor++; tries++;
-          const w = Math.max(12, Math.round(sp.width * (TEXT_PX / sp.height)));
+          const w = Math.max(9, Math.round(sp.width * (TEXT_PX / sp.height)));
           const need = picks.length ? used + GAP + w : w;
           if (need <= span) {
             picks.push([sp, w]);
             used = need;
             tries = 0;
-          } else if (picks.length > 0 && span - used < 28) {
+          } else if (picks.length > 0 && span - used < 16) {
             break;
           }
         }
         if (!picks.length) continue;
         const sumW = picks.reduce((a, b) => a + b[1], 0);
-        const gap = picks.length > 1 ? (span - sumW) / (picks.length - 1) : 0;
+        const gap = picks.length > 1 ? Math.min(10, (span - sumW) / (picks.length - 1)) : 0;
         let x = picks.length > 1 ? sx0 : sx0 + (span - sumW) * 0.5;
         for (const [sp, w] of picks) {
           ctx.drawImage(sp, x, cy - TEXT_PX * 0.5, w, TEXT_PX);
@@ -231,17 +226,17 @@
     const c = document.createElement("canvas");
     c.width = W; c.height = H;
     const ctx = c.getContext("2d");
-    const shortList = sprites.filter(sp => (sp.width / sp.height) < 6.8);
+    const shortList = sprites.filter(sp => (sp.width / sp.height) < 7.2);
     const pool = shortList.length ? shortList : sprites;
     const rng = mulberry32(404);
-    const TEXT_PX = 18;
-    const PITCH = 23;
-    for (let cy = 78; cy <= H - 78; cy += PITCH) {
+    const TEXT_PX = 15;
+    const PITCH = 16;
+    for (let cy = 62; cy <= H - 62; cy += PITCH) {
       const sp = pool[Math.floor(rng() * pool.length)];
-      const maxW = W - 28;
+      const maxW = W - 20;
       let w = Math.round(sp.width * (TEXT_PX / sp.height));
       let h = TEXT_PX;
-      if (w > maxW) { h = Math.max(10, Math.round(h * (maxW / w))); w = maxW; }
+      if (w > maxW) { h = Math.max(9, Math.round(h * (maxW / w))); w = maxW; }
       ctx.drawImage(sp, (W - w) * 0.5, cy - h * 0.5, w, h);
     }
     return c;
@@ -249,7 +244,7 @@
 
   function buildGeometry() {
     const G = 128;
-    const R = 0.92;
+    const R = 0.94;
     const step = (2 * R) / (G - 1);
     const inside = new Uint8Array(G * G);
     const dist = new Float32Array(G * G);
@@ -654,10 +649,10 @@
         rotX *= Math.pow(0.08, dt);
       }
       const beat = heartbeat(elapsed);
-      const intro = Math.min(1.2, elapsed / 2.2);
+      const intro = Math.min(1.2, elapsed / 1.4);
       const aspect = canvas.width / canvas.height;
-      const sx = aspect > 1 ? 1 / aspect : 0.92;
-      const sy = aspect > 1 ? 0.96 : aspect * 0.92;
+      const sx = aspect > 1 ? 1 / aspect : 0.94;
+      const sy = aspect > 1 ? 0.98 : aspect * 0.94;
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFBO.fb);
       gl.viewport(0, 0, sceneFBO.w, sceneFBO.h);
@@ -735,5 +730,3 @@
 </script>
 </body>
 </html>
-
-
